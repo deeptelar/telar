@@ -7,6 +7,8 @@ breaking changes.
 
 ## [Unreleased]
 
+## [0.1.0-alpha20] - 2026-12-05
+
 ### Added
 
 - `@ExperimentalTelarApi`, the mark of API that may still change after `1.0`: a minor release can
@@ -768,7 +770,8 @@ First public release. Everything below is new compared with the unpublished beta
 - `START` counted toward `maxIterations`.
 - `FileCheckpointer` did not write the format version into its files.
 
-[Unreleased]: https://github.com/deeptelar/telar/compare/v0.1.0-alpha19...HEAD
+[Unreleased]: https://github.com/deeptelar/telar/compare/v0.1.0-alpha20...HEAD
+[0.1.0-alpha20]: https://github.com/deeptelar/telar/compare/v0.1.0-alpha19...v0.1.0-alpha20
 [0.1.0-alpha19]: https://github.com/deeptelar/telar/compare/v0.1.0-alpha18...v0.1.0-alpha19
 [0.1.0-alpha18]: https://github.com/deeptelar/telar/compare/v0.1.0-alpha17...v0.1.0-alpha18
 [0.1.0-alpha17]: https://github.com/deeptelar/telar/compare/v0.1.0-alpha16...v0.1.0-alpha17
