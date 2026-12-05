@@ -180,17 +180,17 @@ dependency:
 
 ```kotlin
 dependencies {
-    implementation("dev.deeptelar:telar-core:0.1.0-alpha19")
+    implementation("dev.deeptelar:telar-core:0.1.0-alpha20")
 
     // Only if you need them:
-    implementation("dev.deeptelar:telar-serialization:0.1.0-alpha19")      // save @Serializable states
-    implementation("dev.deeptelar:telar-checkpoint-file:0.1.0-alpha19")    // FileCheckpointer
-    implementation("dev.deeptelar:telar-checkpoint-browser:0.1.0-alpha19") // LocalStorageCheckpointer (browser)
-    implementation("dev.deeptelar:telar-agent:0.1.0-alpha19")              // ChatModel, tools, toolAgent
-    implementation("dev.deeptelar:telar-anthropic:0.1.0-alpha19")          // AnthropicChatModel
-    implementation("dev.deeptelar:telar-openai:0.1.0-alpha19")             // OpenAiChatModel (OpenAI, Ollama)
-    implementation("dev.deeptelar:telar-langchain4j:0.1.0-alpha19")        // LangChain4j models (JVM, Java 17+)
-    implementation("dev.deeptelar:telar-typesafe:0.1.0-alpha19")           // TypeSafeDecisionModel (Jev)
+    implementation("dev.deeptelar:telar-serialization:0.1.0-alpha20")      // save @Serializable states
+    implementation("dev.deeptelar:telar-checkpoint-file:0.1.0-alpha20")    // FileCheckpointer
+    implementation("dev.deeptelar:telar-checkpoint-browser:0.1.0-alpha20") // LocalStorageCheckpointer (browser)
+    implementation("dev.deeptelar:telar-agent:0.1.0-alpha20")              // ChatModel, tools, toolAgent
+    implementation("dev.deeptelar:telar-anthropic:0.1.0-alpha20")          // AnthropicChatModel
+    implementation("dev.deeptelar:telar-openai:0.1.0-alpha20")             // OpenAiChatModel (OpenAI, Ollama)
+    implementation("dev.deeptelar:telar-langchain4j:0.1.0-alpha20")        // LangChain4j models (JVM, Java 17+)
+    implementation("dev.deeptelar:telar-typesafe:0.1.0-alpha20")           // TypeSafeDecisionModel (Jev)
 }
 ```
 

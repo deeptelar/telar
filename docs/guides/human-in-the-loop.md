@@ -281,7 +281,7 @@ keeps the checkpoints in PostgreSQL, through the `DataSource` of the app:
 
 ```kotlin
 // build.gradle.kts
-implementation("dev.deeptelar:telar-checkpoint-postgres:0.1.0-alpha19")
+implementation("dev.deeptelar:telar-checkpoint-postgres:0.1.0-alpha20")
 implementation("org.postgresql:postgresql:42.7.14") // the JDBC driver
 implementation("com.zaxxer:HikariCP:7.1.0")         // or any other pool
 

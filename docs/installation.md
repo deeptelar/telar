@@ -3,22 +3,22 @@
 ```kotlin
 dependencies {
     // The graph builder and the engine. This is all the quick start needs.
-    implementation("dev.deeptelar:telar-core:0.1.0-alpha19")
+    implementation("dev.deeptelar:telar-core:0.1.0-alpha20")
 
     // Optional modules. Add only the ones you use.
-    implementation("dev.deeptelar:telar-serialization:0.1.0-alpha19")      // save @Serializable states
-    implementation("dev.deeptelar:telar-checkpoint-file:0.1.0-alpha19")    // save runs as JSON files
-    implementation("dev.deeptelar:telar-checkpoint-browser:0.1.0-alpha19") // save runs in a browser's localStorage (JS and Wasm)
-    implementation("dev.deeptelar:telar-checkpoint-sqldelight:0.1.0-alpha19") // save runs in SQLite through SQLDelight, on every platform
-    implementation("dev.deeptelar:telar-checkpoint-postgres:0.1.0-alpha19") // save runs in PostgreSQL, for servers (JVM)
-    implementation("dev.deeptelar:telar-agent:0.1.0-alpha19")              // chat models, tools and the tool-calling agent
-    implementation("dev.deeptelar:telar-anthropic:0.1.0-alpha19")          // call Claude, on every platform
-    implementation("dev.deeptelar:telar-openai:0.1.0-alpha19")             // call OpenAI, Ollama and compatible servers, on every platform
-    implementation("dev.deeptelar:telar-langchain4j:0.1.0-alpha19")        // call AI models through LangChain4j (JVM)
-    implementation("dev.deeptelar:telar-typesafe:0.1.0-alpha19")           // ask Jev, a decision model, on every platform
-    implementation("dev.deeptelar:telar-mcp:0.1.0-alpha19")                // the tools of an MCP server as tools of an agent
-    implementation("dev.deeptelar:telar-otel:0.1.0-alpha19")               // send runs to OpenTelemetry, on every platform
-    testImplementation("dev.deeptelar:telar-test:0.1.0-alpha19")           // scripted models and checks for the tests of a graph
+    implementation("dev.deeptelar:telar-serialization:0.1.0-alpha20")      // save @Serializable states
+    implementation("dev.deeptelar:telar-checkpoint-file:0.1.0-alpha20")    // save runs as JSON files
+    implementation("dev.deeptelar:telar-checkpoint-browser:0.1.0-alpha20") // save runs in a browser's localStorage (JS and Wasm)
+    implementation("dev.deeptelar:telar-checkpoint-sqldelight:0.1.0-alpha20") // save runs in SQLite through SQLDelight, on every platform
+    implementation("dev.deeptelar:telar-checkpoint-postgres:0.1.0-alpha20") // save runs in PostgreSQL, for servers (JVM)
+    implementation("dev.deeptelar:telar-agent:0.1.0-alpha20")              // chat models, tools and the tool-calling agent
+    implementation("dev.deeptelar:telar-anthropic:0.1.0-alpha20")          // call Claude, on every platform
+    implementation("dev.deeptelar:telar-openai:0.1.0-alpha20")             // call OpenAI, Ollama and compatible servers, on every platform
+    implementation("dev.deeptelar:telar-langchain4j:0.1.0-alpha20")        // call AI models through LangChain4j (JVM)
+    implementation("dev.deeptelar:telar-typesafe:0.1.0-alpha20")           // ask Jev, a decision model, on every platform
+    implementation("dev.deeptelar:telar-mcp:0.1.0-alpha20")                // the tools of an MCP server as tools of an agent
+    implementation("dev.deeptelar:telar-otel:0.1.0-alpha20")               // send runs to OpenTelemetry, on every platform
+    testImplementation("dev.deeptelar:telar-test:0.1.0-alpha20")           // scripted models and checks for the tests of a graph
 }
 ```
 
@@ -29,7 +29,7 @@ versions:
 
 ```kotlin
 dependencies {
-    implementation(platform("dev.deeptelar:telar-bom:0.1.0-alpha19"))
+    implementation(platform("dev.deeptelar:telar-bom:0.1.0-alpha20"))
     implementation("dev.deeptelar:telar-core")
     implementation("dev.deeptelar:telar-agent")
     implementation("dev.deeptelar:telar-anthropic")
@@ -44,7 +44,7 @@ one of the project:
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation(project.dependencies.platform("dev.deeptelar:telar-bom:0.1.0-alpha19"))
+            implementation(project.dependencies.platform("dev.deeptelar:telar-bom:0.1.0-alpha20"))
             implementation("dev.deeptelar:telar-core")
             implementation("dev.deeptelar:telar-agent")
         }
@@ -87,6 +87,6 @@ See [Supported versions and releases](support.md) for the compiler, runtime and 
 
 ## Status
 
-Alpha. `0.1.0-alpha19` is the latest release, and it is on Maven Central. The API may still change
+Alpha. `0.1.0-alpha20` is the latest release, and it is on Maven Central. The API may still change
 before `1.0`; the [changelog](https://github.com/deeptelar/telar/blob/main/CHANGELOG.md) lists what changes in each version, and the
 [roadmap](https://github.com/deeptelar/telar/blob/main/ROADMAP.md) lists what is planned.
