@@ -97,6 +97,9 @@ public class LangChain4jChatModel(
     /** The model name of the default request parameters of [model], when it has one. */
     override val name: String? get() = model.defaultRequestParameters()?.modelName()
 
+    /** The provider that [model] says it calls, as traces name it, or `null` for one they have no name for. */
+    override val provider: String? get() = providerName(model.provider()?.name)
+
     /**
      * Sends [request] to the LangChain4j model and returns its answer.
      *
@@ -374,3 +377,21 @@ private fun JsonObject.strings(key: String): List<String> =
     (this[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
 
 private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+/** The name of a LangChain4j `ModelProvider` in the semantic conventions for generative AI, by the name of its constant. */
+internal fun providerName(constant: String?): String? =
+    when (constant) {
+        "OPEN_AI" -> "openai"
+        "AZURE_OPEN_AI" -> "azure.ai.openai"
+        "MICROSOFT_FOUNDRY" -> "azure.ai.inference"
+        "ANTHROPIC" -> "anthropic"
+        "AMAZON_BEDROCK" -> "aws.bedrock"
+        "GOOGLE_AI_GEMINI" -> "gcp.gemini"
+        "GOOGLE_GENAI" -> "gcp.gen_ai"
+        "GOOGLE_VERTEX_AI_GEMINI", "GOOGLE_VERTEX_AI_ANTHROPIC" -> "gcp.vertex_ai"
+        "MISTRAL_AI" -> "mistral_ai"
+        "COHERE" -> "cohere"
+        "WATSONX" -> "ibm.watsonx.ai"
+        "OLLAMA" -> "ollama"
+        else -> null
+    }

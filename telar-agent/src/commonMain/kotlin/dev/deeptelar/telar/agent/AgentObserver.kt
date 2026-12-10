@@ -4,7 +4,12 @@ import dev.deeptelar.telar.GraphObserver
 import dev.deeptelar.telar.ObservedCaller
 import dev.deeptelar.telar.ObservedEdge
 import dev.deeptelar.telar.ObservedNode
+import dev.deeptelar.telar.ObservedRun
 import dev.deeptelar.telar.forEachObserver
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * A [GraphObserver] that is also told about the calls to models and tools inside the nodes of a
@@ -107,10 +112,14 @@ public interface ConversationObserver : AgentObserver {
  * @property caller what makes the call: an [ObservedNode], or an [ObservedEdge] whose condition
  * makes it, such as that of a [decisionEdge].
  * @property model the model that is called. Its [name][ChatModel.name] is the model that was asked.
+ * @property agent the name of the agent whose [toolLoop] makes the call, such as that of a
+ * [toolAgent] or a [TeamAgent], or `null` for a call outside a named agent, such as one of [ask].
+ * The run of [caller] is the run of that agent.
  */
 public class ObservedModelCall internal constructor(
     public val caller: ObservedCaller,
     public val model: ChatModel,
+    public val agent: String? = null,
 ) {
     /**
      * The model that answered, as the provider names it in its answer ([ChatResponse.model]). It is
@@ -131,11 +140,14 @@ public class ObservedModelCall internal constructor(
  * makes it.
  * @property name the name of the tool the model called.
  * @property id the id the model gave the call, which its result carries as well.
+ * @property agent the name of the agent whose [toolLoop] makes the call, or `null` for a call outside
+ * a named agent, such as one of [execute][List.execute] in a node of your own.
  */
 public class ObservedToolCall internal constructor(
     public val caller: ObservedCaller,
     public val name: String,
     public val id: String,
+    public val agent: String? = null,
 ) {
     override fun toString(): String = "call of tool '$name' in $caller"
 }
@@ -143,7 +155,7 @@ public class ObservedToolCall internal constructor(
 /** Runs [block], which sends [request] to [model], and tells the agent observers of the run about it. */
 internal suspend fun observeModelCall(model: ChatModel, request: ChatRequest, block: suspend () -> ChatResponse): ChatResponse {
     val (caller, observers) = agentObservers() ?: return block()
-    val call = ObservedModelCall(caller, model)
+    val call = ObservedModelCall(caller, model, agentOf(caller))
     observers.forEach {
         it.onModelCallStarted(call)
         if (it is ConversationObserver) it.onModelCallRequest(call, request)
@@ -166,7 +178,7 @@ internal suspend fun observeModelCall(model: ChatModel, request: ChatRequest, bl
 /** Runs [block], which runs the tool of [toolCall], and tells the agent observers of the run about it. */
 internal suspend fun observeToolCall(toolCall: ToolCall, block: suspend () -> ChatMessage.ToolResult): ChatMessage.ToolResult {
     val (caller, observers) = agentObservers() ?: return block()
-    val call = ObservedToolCall(caller, toolCall.name, toolCall.id)
+    val call = ObservedToolCall(caller, toolCall.name, toolCall.id, agentOf(caller))
     observers.forEach {
         it.onToolCallStarted(call)
         if (it is ConversationObserver) it.onToolCallInput(call, toolCall)
@@ -195,3 +207,26 @@ private suspend fun agentObservers(): Pair<ObservedCaller, List<AgentObserver>>?
     }
     return caller?.takeIf { observers.isNotEmpty() }?.let { it to observers }
 }
+
+/** The agent whose tool loop runs this code, and the run that is that agent. */
+private class InAgent(
+    val name: String,
+    val run: ObservedRun,
+) : AbstractCoroutineContextElement(InAgent) {
+    companion object Key : CoroutineContext.Key<InAgent>
+}
+
+/**
+ * Runs [block] as the work of the agent [name], so that the calls it makes are reported with its
+ * name. A run started inside [block], such as one a tool starts, is not that agent.
+ */
+internal suspend fun <T> inAgent(name: String?, block: suspend () -> T): T {
+    if (name == null) return block()
+    var run: ObservedRun? = null
+    forEachObserver { _, caller -> run = caller.run }
+    val current = run ?: return block()
+    return withContext(InAgent(name, current)) { block() }
+}
+
+/** The name of the agent whose tool loop makes a call of [caller], or `null` when none does. */
+private suspend fun agentOf(caller: ObservedCaller): String? = currentCoroutineContext()[InAgent]?.takeIf { it.run === caller.run }?.name

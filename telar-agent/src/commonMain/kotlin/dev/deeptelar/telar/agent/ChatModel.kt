@@ -33,6 +33,16 @@ public fun interface ChatModel {
     public val name: String? get() = null
 
     /**
+     * Who serves the model, as the
+     * [semantic conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/)
+     * name it, such as `anthropic`, `openai` or `gcp.gemini`, or `null` when it is not known. The
+     * spans of `telar-otel` record it as `gen_ai.provider.name`, and a backend prices a call with it
+     * together with [name]. The model classes of Telar set it; a model of your own overrides it when
+     * it knows one.
+     */
+    public val provider: String? get() = null
+
+    /**
      * Returns the model's next message for [request].
      *
      * @throws ChatModelException when the call fails or the model declines to answer.

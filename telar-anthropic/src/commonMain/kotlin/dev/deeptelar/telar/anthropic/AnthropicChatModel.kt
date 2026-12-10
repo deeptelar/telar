@@ -117,6 +117,9 @@ public class AnthropicChatModel(
     /** The [model] this asks, as the request names it. */
     override val name: String get() = model
 
+    /** `anthropic`, as traces name the provider of Claude. */
+    override val provider: String get() = "anthropic"
+
     /**
      * Sends [request] to the Messages API and returns Claude's answer.
      *

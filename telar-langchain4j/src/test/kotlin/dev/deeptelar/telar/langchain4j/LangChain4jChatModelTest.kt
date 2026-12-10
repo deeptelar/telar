@@ -19,6 +19,7 @@ import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.TextContent
 import dev.langchain4j.data.message.ToolExecutionResultMessage
 import dev.langchain4j.data.message.UserMessage
+import dev.langchain4j.model.ModelProvider
 import dev.langchain4j.model.chat.request.ChatRequestParameters
 import dev.langchain4j.model.chat.request.DefaultChatRequestParameters
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema
@@ -126,6 +127,23 @@ class LangChain4jChatModelTest {
             assertEquals("gpt-4o-mini-2024-07-18", model.chat(hello).model)
             assertEquals(null, LangChain4jChatModel(RecordingModel(reply(AiMessage.from("Hi")))).name)
         }
+
+    @Test
+    fun `the provider is the one the model says, as traces name it`() {
+        val gemini =
+            object : LangChain4jModel {
+                override fun doChat(chatRequest: LangChain4jRequest): LangChain4jResponse = reply(AiMessage.from("Hi"))
+
+                override fun provider(): ModelProvider = ModelProvider.GOOGLE_AI_GEMINI
+            }
+
+        assertEquals("gcp.gemini", LangChain4jChatModel(gemini).provider)
+        assertEquals(null, LangChain4jChatModel(RecordingModel()).provider)
+        assertEquals(
+            listOf("openai", "anthropic", "aws.bedrock", "gcp.vertex_ai", "ollama", null),
+            listOf("OPEN_AI", "ANTHROPIC", "AMAZON_BEDROCK", "GOOGLE_VERTEX_AI_ANTHROPIC", "OLLAMA", "OTHER").map(::providerName),
+        )
+    }
 
     @Test
     fun `a request becomes LangChain4j messages with the instructions first`() =

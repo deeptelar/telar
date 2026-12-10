@@ -121,6 +121,7 @@ class AnthropicChatModelTest {
             val response = model.chat(hello)
 
             assertEquals("claude-opus-5-5", model.name)
+            assertEquals("anthropic", model.provider)
             assertEquals("claude-opus-5-5-20261001", response.model)
             assertEquals(null, model(text("Hi")).chat(hello).model)
         }

@@ -23,6 +23,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.utils.io.readLine
 import kotlinx.coroutines.CancellationException
@@ -101,6 +102,9 @@ import kotlin.time.Duration.Companion.minutes
  * @param timeout how long one call may take, from the request to the end of the answer, and how
  * long it may wait for the next piece of the answer. It replaces the limits of [client] and of its
  * engine for the requests of this model. `null` leaves those limits in place.
+ * @param provider who serves the model, as traces name it (see [ChatModel.provider]). The default
+ * knows it from [baseUrl] for OpenAI, Azure OpenAI, Gemini, Groq, DeepSeek, Mistral, xAI, Perplexity
+ * and Ollama, and is `null` for another server. Give it for a server it does not know.
  * @throws GraphValidationException if [timeout] is not positive.
  */
 public class OpenAiChatModel(
@@ -111,6 +115,7 @@ public class OpenAiChatModel(
     private val headers: Map<String, String> = emptyMap(),
     private val baseUrl: String = OPENAI_BASE_URL,
     private val timeout: Duration? = 5.minutes,
+    override val provider: String? = providerOf(baseUrl),
 ) : ChatModel {
     init {
         if (timeout != null && !timeout.isPositive()) throw GraphValidationException("timeout must be positive, was $timeout.")
@@ -323,9 +328,39 @@ public class OpenAiChatModel(
             baseUrl: String = OLLAMA_BASE_URL,
             timeout: Duration? = 5.minutes,
         ): OpenAiChatModel =
-            OpenAiChatModel(client, apiKey = null, model = model, parameters = parameters, baseUrl = baseUrl, timeout = timeout)
+            OpenAiChatModel(
+                client,
+                apiKey = null,
+                model = model,
+                parameters = parameters,
+                baseUrl = baseUrl,
+                timeout = timeout,
+                provider = OLLAMA,
+            )
     }
 }
+
+private const val OLLAMA = "ollama"
+
+/** The provider of a server, as the semantic conventions for generative AI name it, from where its API lives. */
+internal fun providerOf(baseUrl: String): String? {
+    val url = runCatching { Url(baseUrl) }.getOrNull() ?: return null
+    val host = url.host.lowercase()
+    return when {
+        host == "api.openai.com" -> "openai"
+        host.endsWith(".openai.azure.com") -> "azure.ai.openai"
+        host == "generativelanguage.googleapis.com" -> "gcp.gemini"
+        host == "api.groq.com" -> "groq"
+        host == "api.deepseek.com" -> "deepseek"
+        host == "api.mistral.ai" -> "mistral_ai"
+        host == "api.x.ai" -> "x_ai"
+        host == "api.perplexity.ai" -> "perplexity"
+        url.port == OLLAMA_PORT -> OLLAMA
+        else -> null
+    }
+}
+
+private const val OLLAMA_PORT = 11434
 
 /**
  * Puts the chunks of a streamed answer together into the body the Chat Completions API returns for

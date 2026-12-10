@@ -22,6 +22,7 @@ import dev.deeptelar.telar.agent.Tool
 import dev.deeptelar.telar.agent.ToolCall
 import dev.deeptelar.telar.agent.decisionEdge
 import dev.deeptelar.telar.agent.toolAgent
+import dev.deeptelar.telar.agent.toolLoop
 import dev.deeptelar.telar.interrupt
 import dev.deeptelar.telar.test.ScriptedChatModel
 import io.opentelemetry.api.common.AttributeKey
@@ -100,6 +101,89 @@ class OpenTelemetryObserverTest {
             assertEquals("order_status", tool.string("gen_ai.tool.name"))
             assertEquals("call-1", tool.string("gen_ai.tool.call.id"))
             assertEquals(StatusCode.UNSET, tool.status.statusCode)
+        }
+
+    @Test
+    fun `the run of an agent is its span invoke_agent with the model provider and conversation`() =
+        runTest {
+            val orderStatus = Tool<Unit>("order_status", "Returns where the order is.") { "The driver is 5 minutes away." }
+            val scripted =
+                ScriptedChatModel {
+                    calls(call("order_status"))
+                    says("5 minutes.")
+                }
+            val model =
+                object : ChatModel by scripted {
+                    override val name: String = "gpt-5"
+                    override val provider: String = "openai"
+                }
+
+            toolAgent(model, listOf(orderStatus), name = "support")
+                .invoke(AgentState("Where is my pizza?"), GraphConfig(threadId = "ticket-7", observers = listOf(tracing)))
+
+            val agent = span("invoke_agent support")
+            assertEquals(SpanKind.INTERNAL, agent.kind)
+            assertEquals("invoke_agent", agent.string("gen_ai.operation.name"))
+            assertEquals("support", agent.string("gen_ai.agent.name"))
+            assertEquals("gpt-5", agent.string("gen_ai.request.model"))
+            assertEquals("openai", agent.string("gen_ai.provider.name"))
+            assertEquals("ticket-7", agent.string("gen_ai.conversation.id"))
+            assertEquals("completed", agent.string("telar.outcome"))
+            val chats = spans.filter { it.name == "chat gpt-5" }
+            assertEquals(listOf("openai", "openai"), chats.map { it.string("gen_ai.provider.name") })
+            assertEquals(listOf("ticket-7", "ticket-7"), chats.map { it.string("gen_ai.conversation.id") })
+            assertEquals("ticket-7", span("execute_tool order_status").string("gen_ai.conversation.id"))
+        }
+
+    @Test
+    fun `an agent resumed before its tools gets its model from its first call to a model`() =
+        runTest {
+            val scripted =
+                ScriptedChatModel {
+                    calls(call("order_status"))
+                    says("Close.")
+                }
+            val model =
+                object : ChatModel by scripted {
+                    override val name: String = "gpt-5"
+                }
+            val tools = listOf(Tool<Unit>("order_status", "Returns where the order is.") { "Close." })
+            val config =
+                GraphConfig(
+                    threadId = "ticket-9",
+                    checkpointer = MemoryCheckpointer<AgentState>(),
+                    interruptBefore = setOf("tools"),
+                    observers = listOf(tracing),
+                )
+            val agent = toolAgent(model, tools, name = "support")
+
+            agent.invoke(AgentState("Where is my pizza?"), config)
+            exporter.reset()
+            agent.resume(config) { it }
+
+            val resumed = span("invoke_agent support")
+            assertEquals("gpt-5", resumed.string("gen_ai.request.model"))
+            assertEquals("ticket-9", resumed.string("gen_ai.conversation.id"))
+            assertTrue(span("execute_tool order_status").startEpochNanos < span("chat gpt-5").startEpochNanos)
+        }
+
+    @Test
+    fun `a run without an agent keeps its name`() =
+        runTest {
+            val model = ScriptedChatModel { says("Hm.") }
+            val graph =
+                StateGraph<AgentState> {
+                    START then
+                        toolLoop(
+                            model = model,
+                            messages = { it.messages },
+                            append = { state, new -> state.copy(messages = state.messages + new) },
+                        )
+                }.compile()
+
+            graph.invoke(AgentState("Hi"), agentConfig)
+
+            assertEquals(null, span("telar.run").string("gen_ai.operation.name"))
         }
 
     @Test
@@ -192,7 +276,7 @@ class OpenTelemetryObserverTest {
             val tool = span("execute_tool broken")
             assertEquals(StatusCode.ERROR, tool.status.statusCode)
             assertEquals("tool_error", tool.string("error.type"))
-            assertEquals("completed", span("telar.run").string("telar.outcome"))
+            assertEquals("completed", span("invoke_agent agent").string("telar.outcome"))
         }
 
     @Test
@@ -207,7 +291,7 @@ class OpenTelemetryObserverTest {
             job.join()
 
             assertEquals(StatusCode.UNSET, span("execute_tool wait").status.statusCode)
-            assertEquals("cancelled", span("telar.run").string("telar.outcome"))
+            assertEquals("cancelled", span("invoke_agent agent").string("telar.outcome"))
         }
 
     @Test
