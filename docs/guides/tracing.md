@@ -156,21 +156,39 @@ Both observers are also an [`AgentObserver`](#calls-to-models-and-tools), so the
 and tools inside a node are spans of the node, and the call that the condition of a `decisionEdge`
 makes is a span of its edge. They have the names and attributes of the
 [semantic conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/), so a
-backend that knows them shows them as calls to a model. A tool agent looks like this:
+backend that knows them shows them as calls to a model. A tool agent, `toolAgent(gpt5, tools, name = "support")`,
+looks like this:
 
 ```
-telar.run                        telar.thread_id=ticket-42
+invoke_agent support             gen_ai.agent.name=support  gen_ai.conversation.id=ticket-42  telar.thread_id=ticket-42
 ├─ telar.node model              telar.step=1
-│  └─ chat gpt-5                 gen_ai.request.model=gpt-5  gen_ai.usage.input_tokens=812  gen_ai.usage.output_tokens=64
+│  └─ chat gpt-5                 gen_ai.request.model=gpt-5  gen_ai.provider.name=openai  gen_ai.usage.input_tokens=812  gen_ai.usage.output_tokens=64
 ├─ telar.node tools              telar.step=2
 │  └─ execute_tool order_status  gen_ai.tool.name=order_status  gen_ai.tool.call.id=toolu_01...
 └─ telar.node model              telar.step=3
-   └─ chat gpt-5                 gen_ai.request.model=gpt-5  gen_ai.usage.input_tokens=901  gen_ai.usage.output_tokens=38
+   └─ chat gpt-5                 gen_ai.request.model=gpt-5  gen_ai.provider.name=openai  gen_ai.usage.input_tokens=901  gen_ai.usage.output_tokens=38
 ```
+
+- **The run of an agent** is the span `invoke_agent <name>`, with `gen_ai.operation.name`
+  `invoke_agent`, `gen_ai.agent.name`, and the model and provider of its first call to a model. It
+  is still the span of the run, with the attributes and events of `telar.run`. A `toolAgent` is
+  named `agent` unless you give it a `name`. In a `supervisor`, the run is `invoke_agent supervisor`
+  and each agent of the team is an `invoke_agent <name>` inside the span of its node; in a
+  `handoffTeam`, each agent is one inside the run of the team. A `toolLoop` in a graph of your own
+  makes the run an agent only with an `agent` name, so give one when the graph is the agent, and
+  leave it out when the loop is one step of a longer workflow:
+
+  ```kotlin
+  START then toolLoop(model, tools, messages = { it.messages }, append = ::append, agent = "support")
+  ```
+- **The conversation** is the thread of the run: the spans of the agent and of its calls have
+  `gen_ai.conversation.id`, the `threadId` of the `GraphConfig`, so a backend groups the runs of one
+  conversation. A run on the default thread, `"default"`, has none.
 
 - **A call to a model** is a span named `chat <model>`, of kind `CLIENT`, with
   `gen_ai.operation.name`, the model and the tokens its provider reported. `gen_ai.request.model` is
-  the `name` of the `ChatModel`, the model it was built with, and `gen_ai.response.model` is the
+  the `name` of the `ChatModel`, the model it was built with, `gen_ai.provider.name` its `provider`
+  (`anthropic`, `openai`, `gcp.gemini`, `ollama` and so on), and `gen_ai.response.model` is the
   model that answered, as the provider names it in its answer (for example `gpt-4o-mini-2024-07-18`
   for `gpt-4o-mini`). With the model and the tokens, a backend such as Langfuse shows what each call
   cost. `gen_ai.usage.input_tokens` counts the tokens read from a cache too, and
@@ -178,12 +196,16 @@ telar.run                        telar.thread_id=ticket-42
   and `gen_ai.usage.cache_write.input_tokens` are there when they are not 0. A call that failed has
   the status `ERROR` and an `error.type`, the name of the exception's class.
 
-  The model classes of Telar know their model. A `ChatModel` of your own has no `name` unless it
-  overrides it, and its span is then named `chat`, without `gen_ai.request.model`:
+  The model classes of Telar know their model and provider. `OpenAiChatModel` knows the provider from
+  its `baseUrl` for OpenAI, Azure OpenAI, Gemini, Groq, DeepSeek, Mistral, xAI, Perplexity and
+  Ollama; for another server, give it with `provider`. A `ChatModel` of your own has no `name` and no
+  `provider` unless it overrides them, and its span is then named `chat`, without
+  `gen_ai.request.model`:
 
   ```kotlin
   class MyModel : ChatModel {
       override val name: String = "my-model-v2"
+      override val provider: String = "my_company"
       override suspend fun chat(request: ChatRequest): ChatResponse = ...
   }
   ```
@@ -355,6 +377,10 @@ when (val caller = call.caller) {
     is ObservedEdge -> println("the edge from ${caller.from} asked a model")
 }
 ```
+
+A call of a named agent also has its `agent`: the `name` of a `toolAgent`, the `agent` of a
+`toolLoop`, the name of a `TeamAgent`, or `supervisor`. It is `null` for a call outside a named
+agent, such as one of `ask`, or one in a run that a tool of the agent started.
 
 An `AgentObserver` is not given the conversation: not the messages, the input of a tool or its
 result. An observer that needs them implements `ConversationObserver`, an `AgentObserver` that is

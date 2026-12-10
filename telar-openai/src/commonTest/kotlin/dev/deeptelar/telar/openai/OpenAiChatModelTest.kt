@@ -441,6 +441,30 @@ class OpenAiChatModelTest {
         }
 
     @Test
+    fun `the provider is known from the address of the API or given`() {
+        val client = HttpClient(MockEngine { respond("{}") })
+
+        fun at(baseUrl: String) = OpenAiChatModel(client, apiKey = null, model = "m", baseUrl = baseUrl).provider
+
+        assertEquals("openai", OpenAiChatModel(client, apiKey = null, model = "m").provider)
+        assertEquals("gcp.gemini", at("https://generativelanguage.googleapis.com/v1beta/openai"))
+        assertEquals("groq", at("https://api.groq.com/openai/v1"))
+        assertEquals("azure.ai.openai", at("https://shop.openai.azure.com/openai/v1"))
+        assertEquals("deepseek", at("https://api.deepseek.com"))
+        assertEquals("mistral_ai", at("https://api.mistral.ai/v1"))
+        assertEquals("x_ai", at("https://api.x.ai/v1"))
+        assertEquals("perplexity", at("https://api.perplexity.ai"))
+        assertEquals("ollama", at("http://gpu-box:11434/v1"))
+        assertEquals("ollama", OpenAiChatModel.ollama(client, model = "llama3.2", baseUrl = "http://10.0.2.2:8080/v1").provider)
+        assertEquals(null, at("http://localhost:1234/v1"))
+        assertEquals(null, at("not a url"))
+        assertEquals(
+            "lm_studio",
+            OpenAiChatModel(client, apiKey = null, model = "m", baseUrl = "http://localhost:1234/v1", provider = "lm_studio").provider,
+        )
+    }
+
+    @Test
     fun `an answer that does not name its model has none`() =
         runTest {
             val response =

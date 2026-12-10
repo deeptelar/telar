@@ -76,7 +76,7 @@ import kotlin.time.TimeSource
  * them, so that a backend that knows them shows them as calls to a model:
  *
  * ```
- * telar.run                        telar.thread_id=ticket-42
+ * invoke_agent support             gen_ai.agent.name=support  gen_ai.conversation.id=ticket-42
  * ├─ telar.node model              telar.step=1
  * │  └─ chat gpt-5                 gen_ai.request.model=gpt-5  gen_ai.usage.input_tokens=812
  * ├─ telar.node tools              telar.step=2
@@ -85,9 +85,15 @@ import kotlin.time.TimeSource
  *    └─ chat gpt-5                 gen_ai.request.model=gpt-5  gen_ai.usage.input_tokens=901
  * ```
  *
+ * - **The run of an agent** is the span `invoke_agent <name>`: the run of a `toolAgent`, of a
+ *   `supervisor`, of each agent of a team, and of a graph whose `toolLoop` has an `agent` name. It has
+ *   `gen_ai.operation.name` `invoke_agent`, `gen_ai.agent.name`, and the model and provider of its
+ *   first call to a model, next to the attributes of `telar.run`.
+ * - **The conversation** is the thread of the run: the spans of an agent and of the calls have
+ *   `gen_ai.conversation.id`, the thread id, unless the run is on the default thread `"default"`.
  * - **A call to a model** is a span `chat <model>` of kind `CLIENT`, with `gen_ai.operation.name`,
  *   `gen_ai.request.model` (the [name][dev.deeptelar.telar.agent.ChatModel.name] of the model),
- *   `gen_ai.response.model` (the model that answered, when the provider says), and the tokens its
+ *   `gen_ai.provider.name` (its [provider][dev.deeptelar.telar.agent.ChatModel.provider]), `gen_ai.response.model` (the model that answered, when the provider says), and the tokens its
  *   provider reported: `gen_ai.usage.input_tokens` (the tokens read from a cache included) and
  *   `gen_ai.usage.output_tokens`, and `gen_ai.usage.cache_read.input_tokens` and
  *   `gen_ai.usage.cache_write.input_tokens` when they are not 0. A backend prices the call with the
@@ -324,15 +330,18 @@ public class OtlpObserver(
     override fun onModelCallStarted(call: ObservedModelCall) {
         val parent = open.load()[call.caller] ?: return
         val model = call.model.name?.takeIf { it.isNotBlank() }
+        val provider = call.model.provider?.takeIf { it.isNotBlank() }
+        val described =
+            listOfNotNull(
+                model?.let { Attribute(GEN_AI_REQUEST_MODEL, AttributeValue.Text(it)) },
+                provider?.let { Attribute(GEN_AI_PROVIDER, AttributeValue.Text(it)) },
+            )
+        call.agent?.let { startAgent(call.caller.run, it, described) }
         start(
             call,
             name = model?.let { "$CHAT $it" } ?: CHAT,
             parent = parent.context,
-            attributes =
-                listOfNotNull(
-                    Attribute(GEN_AI_OPERATION, AttributeValue.Text(CHAT)),
-                    model?.let { Attribute(GEN_AI_REQUEST_MODEL, AttributeValue.Text(it)) },
-                ),
+            attributes = listOf(Attribute(GEN_AI_OPERATION, AttributeValue.Text(CHAT))) + described + conversation(call.caller.run),
             kind = SpanKind.CLIENT,
         )
     }
@@ -359,14 +368,32 @@ public class OtlpObserver(
 
     override fun onToolCallStarted(call: ObservedToolCall) {
         val parent = open.load()[call.caller] ?: return
+        call.agent?.let { startAgent(call.caller.run, it, emptyList()) }
         val attributes =
             listOfNotNull(
                 Attribute(GEN_AI_OPERATION, AttributeValue.Text(EXECUTE_TOOL)),
                 Attribute(GEN_AI_TOOL_NAME, AttributeValue.Text(call.name)),
                 Attribute(GEN_AI_TOOL_TYPE, AttributeValue.Text("function")),
                 call.id.takeIf { it.isNotEmpty() }?.let { Attribute(GEN_AI_TOOL_CALL_ID, AttributeValue.Text(it)) },
-            )
+            ) + conversation(call.caller.run)
         start(call, name = "$EXECUTE_TOOL ${call.name}", parent = parent.context, attributes = attributes)
+    }
+
+    /**
+     * Makes the span of [run] the span of the agent [agent], the first time one of its calls starts,
+     * with the model and provider of its first call to a model in [described].
+     */
+    private fun startAgent(run: ObservedRun, agent: String, described: List<Attribute>) {
+        update(run) { span ->
+            val known = span.attributes.mapTo(mutableSetOf()) { it.key }
+            if (span.attributes.any { it.key == GEN_AI_AGENT_NAME && it.value != AttributeValue.Text(agent) }) return@update span
+            val added =
+                listOf(
+                    Attribute(GEN_AI_OPERATION, AttributeValue.Text(INVOKE_AGENT)),
+                    Attribute(GEN_AI_AGENT_NAME, AttributeValue.Text(agent)),
+                ) + described + conversation(run)
+            added.filterNot { it.key in known }.fold(span.copy(name = "$INVOKE_AGENT $agent")) { it, attribute -> it.with(attribute) }
+        }
     }
 
     override fun onToolCallInput(call: ObservedToolCall, toolCall: ToolCall) {
@@ -465,6 +492,10 @@ public class OtlpExportException(
     message: String,
     cause: Throwable? = null,
 ) : TelarException(message, cause)
+
+/** `gen_ai.conversation.id`, the thread of [run], unless the run kept the thread that `GraphConfig` gives by default. */
+private fun conversation(run: ObservedRun): List<Attribute> =
+    if (run.threadId == DEFAULT_THREAD_ID) emptyList() else listOf(Attribute(GEN_AI_CONVERSATION_ID, AttributeValue.Text(run.threadId)))
 
 /** A span that started, as it is sent once it ended. */
 internal data class SpanRecord(
@@ -597,6 +628,11 @@ private const val ERROR_TYPE = "error.type"
 private const val TOOL_ERROR = "tool_error"
 private const val CHAT = "chat"
 private const val EXECUTE_TOOL = "execute_tool"
+private const val INVOKE_AGENT = "invoke_agent"
+private const val DEFAULT_THREAD_ID = "default"
+private const val GEN_AI_PROVIDER = "gen_ai.provider.name"
+private const val GEN_AI_AGENT_NAME = "gen_ai.agent.name"
+private const val GEN_AI_CONVERSATION_ID = "gen_ai.conversation.id"
 private const val GEN_AI_OPERATION = "gen_ai.operation.name"
 private const val GEN_AI_REQUEST_MODEL = "gen_ai.request.model"
 private const val GEN_AI_RESPONSE_MODEL = "gen_ai.response.model"

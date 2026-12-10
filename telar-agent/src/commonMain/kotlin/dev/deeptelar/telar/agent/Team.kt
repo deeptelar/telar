@@ -145,7 +145,9 @@ public data class TeamState(
  *
  * [TeamState.tokens] counts the supervisor, and each agent when it finishes. [Assignment.conversation]
  * has the tokens of one task. An [AgentObserver] is told about every call, and for an agent the
- * `parent` of the call's run is the node of the agent.
+ * `parent` of the call's run is the node of the agent. Each call has its [agent][ObservedModelCall.agent],
+ * `supervisor` or the name of the agent, and the spans of `telar-otel` show the run as
+ * `invoke_agent supervisor` with an `invoke_agent <name>` for each task of an agent.
  *
  * @param model the model of the supervisor. It should be good at planning: it decides who does what.
  * @param agents the team.
@@ -187,6 +189,7 @@ public fun supervisor(
                 stopWhen = stopped,
                 retry = retry,
                 shorten = shorten,
+                agent = "supervisor",
             )
         val workers =
             agents.associate { agent ->
@@ -259,6 +262,10 @@ public fun supervisor(
  * agents that keep handing the conversation to each other end at `GraphConfig.maxIterations`, or at
  * a [tokenBudget].
  *
+ * Each call of an agent has its [agent][ObservedModelCall.agent], the name of the agent, and the
+ * spans of `telar-otel` show each turn of an agent as an `invoke_agent <name>` inside the run of the
+ * team.
+ *
  * @param agents the team. The first one starts the conversation.
  * @param tokenBudget the tokens the whole team may use. It works as in [toolAgent].
  * @throws GraphValidationException if [agents] has fewer than two agents, two agents have the same
@@ -308,6 +315,7 @@ private fun TeamAgent.handoffGraph(team: List<TeamAgent>, first: String, stopped
                 stopWhen = { state -> (state.agent ?: first) != name || stopped(state) },
                 retry = retry,
                 shorten = shorten,
+                agent = name,
             )
     }.compile()
 
@@ -401,6 +409,7 @@ private fun TeamAgent.graph(): CompiledGraph<Assignment> =
                 stopWhen = { work -> work.tokenBudget != null && work.conversation.tokens.total >= work.tokenBudget },
                 retry = retry,
                 shorten = shorten,
+                agent = name,
             )
         finish then END
     }.compile()

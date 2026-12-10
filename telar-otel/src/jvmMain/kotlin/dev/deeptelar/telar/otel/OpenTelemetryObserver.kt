@@ -67,9 +67,15 @@ import kotlin.time.Duration
  * [semantic conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) name
  * them:
  *
+ * - **The run of an agent** is the span `invoke_agent <name>`: the run of a `toolAgent`, of a
+ *   `supervisor`, of each agent of a team, and of a graph whose `toolLoop` has an `agent` name. It has
+ *   `gen_ai.operation.name` `invoke_agent`, `gen_ai.agent.name`, and the model and provider of its
+ *   first call to a model, next to the attributes of `telar.run`.
+ * - **The conversation** is the thread of the run: the spans of an agent and of the calls have
+ *   `gen_ai.conversation.id`, the thread id, unless the run is on the default thread `"default"`.
  * - **A call to a model** is a span `chat <model>` of kind `CLIENT`, with `gen_ai.operation.name`,
  *   `gen_ai.request.model` (the [name][dev.deeptelar.telar.agent.ChatModel.name] of the model),
- *   `gen_ai.response.model` (the model that answered, when the provider says), and the tokens its
+ *   `gen_ai.provider.name` (its [provider][dev.deeptelar.telar.agent.ChatModel.provider]), `gen_ai.response.model` (the model that answered, when the provider says), and the tokens its
  *   provider reported: `gen_ai.usage.input_tokens` (the tokens read from a cache included) and
  *   `gen_ai.usage.output_tokens`, and `gen_ai.usage.cache_read.input_tokens` and
  *   `gen_ai.usage.cache_write.input_tokens` when they are not 0. A backend prices the call with the
@@ -125,6 +131,9 @@ public class OpenTelemetryObserver(
 
     /** The span of each call to a model or a tool that has not ended. */
     private val calls = ConcurrentHashMap<Any, Span>()
+
+    /** The runs whose span is that of an agent, with what the span already says of the agent. */
+    private val agents = ConcurrentHashMap<ObservedRun, AgentSpan>()
 
     override fun onRunStarted(run: ObservedRun) {
         val parent = run.parent?.let { nodes[it] } ?: Context.current()
@@ -232,6 +241,8 @@ public class OpenTelemetryObserver(
     override fun onModelCallStarted(call: ObservedModelCall) {
         val parent = contextOf(call.caller) ?: return
         val model = call.model.name?.takeIf { it.isNotBlank() }
+        val provider = call.model.provider?.takeIf { it.isNotBlank() }
+        call.agent?.let { startAgent(call.caller.run, it, model, provider) }
         calls[call] =
             tracer
                 .spanBuilder(model?.let { "$CHAT $it" } ?: CHAT)
@@ -239,6 +250,8 @@ public class OpenTelemetryObserver(
                 .setSpanKind(SpanKind.CLIENT)
                 .setAttribute(GEN_AI_OPERATION, CHAT)
                 .apply { if (model != null) setAttribute(GEN_AI_REQUEST_MODEL, model) }
+                .apply { if (provider != null) setAttribute(GEN_AI_PROVIDER, provider) }
+                .apply { conversation(call.caller.run)?.let { setAttribute(GEN_AI_CONVERSATION_ID, it) } }
                 .startSpan()
     }
 
@@ -282,7 +295,37 @@ public class OpenTelemetryObserver(
                 .setAttribute(GEN_AI_TOOL_NAME, call.name)
                 .setAttribute(GEN_AI_TOOL_TYPE, "function")
         if (call.id.isNotEmpty()) builder.setAttribute(GEN_AI_TOOL_CALL_ID, call.id)
+        conversation(call.caller.run)?.let { builder.setAttribute(GEN_AI_CONVERSATION_ID, it) }
+        call.agent?.let { startAgent(call.caller.run, it, model = null, provider = null) }
         calls[call] = builder.startSpan()
+    }
+
+    /**
+     * Makes the span of [run] the span of the agent [agent], the first time one of its calls starts,
+     * with the [model] and [provider] of its first call to a model.
+     */
+    private fun startAgent(run: ObservedRun, agent: String, model: String?, provider: String?) {
+        val span = runs[run]?.let(Span::fromContext) ?: return
+        agents.compute(run) { _, known ->
+            when {
+                known == null -> {
+                    span.updateName("$INVOKE_AGENT $agent")
+                    span.setAttribute(GEN_AI_OPERATION, INVOKE_AGENT)
+                    span.setAttribute(GEN_AI_AGENT_NAME, agent)
+                    conversation(run)?.let { span.setAttribute(GEN_AI_CONVERSATION_ID, it) }
+                    AgentSpan(agent, described = false).described(span, model, provider)
+                }
+                known.name == agent -> known.described(span, model, provider)
+                else -> known
+            }
+        }
+    }
+
+    private fun AgentSpan.described(span: Span, model: String?, provider: String?): AgentSpan {
+        if (described || (model == null && provider == null)) return this
+        model?.let { span.setAttribute(GEN_AI_REQUEST_MODEL, it) }
+        provider?.let { span.setAttribute(GEN_AI_PROVIDER, it) }
+        return copy(described = true)
     }
 
     override fun onToolCallInput(call: ObservedToolCall, toolCall: ToolCall) {
@@ -319,6 +362,7 @@ public class OpenTelemetryObserver(
     }
 
     private inline fun endRun(run: ObservedRun, finish: (Span) -> Unit) {
+        agents.remove(run)
         val span = runs.remove(run)?.let(Span::fromContext) ?: return
         finish(span)
         span.end()
@@ -347,7 +391,17 @@ public class OpenTelemetryObserver(
     }
 }
 
+/** The agent of a run, and whether its span has the model of the agent yet. */
+private data class AgentSpan(
+    val name: String,
+    val described: Boolean,
+)
+
+/** `gen_ai.conversation.id`, the thread of [run], unless the run kept the thread that `GraphConfig` gives by default. */
+private fun conversation(run: ObservedRun): String? = run.threadId.takeIf { it != DEFAULT_THREAD_ID }
+
 private const val INSTRUMENTATION_SCOPE = "dev.deeptelar.telar"
+private const val DEFAULT_THREAD_ID = "default"
 
 private val THREAD_ID: AttributeKey<String> = AttributeKey.stringKey("telar.thread_id")
 private val NODE: AttributeKey<String> = AttributeKey.stringKey("telar.node")
@@ -373,4 +427,8 @@ private val GEN_AI_TOOL_TYPE: AttributeKey<String> = AttributeKey.stringKey("gen
 private val GEN_AI_TOOL_CALL_ID: AttributeKey<String> = AttributeKey.stringKey("gen_ai.tool.call.id")
 private const val CHAT = "chat"
 private const val EXECUTE_TOOL = "execute_tool"
+private const val INVOKE_AGENT = "invoke_agent"
+private val GEN_AI_PROVIDER: AttributeKey<String> = AttributeKey.stringKey("gen_ai.provider.name")
+private val GEN_AI_AGENT_NAME: AttributeKey<String> = AttributeKey.stringKey("gen_ai.agent.name")
+private val GEN_AI_CONVERSATION_ID: AttributeKey<String> = AttributeKey.stringKey("gen_ai.conversation.id")
 private const val TOOL_ERROR = "tool_error"

@@ -7,6 +7,27 @@ breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- Traces show the agents, who serves each model and the conversation, as the OpenTelemetry
+  conventions for generative AI name them, so a backend with views for agents, such as Sentry's
+  agent tracing, can read them. The run of an agent is the span `invoke_agent <name>` with
+  `gen_ai.agent.name`, and the model and provider of its first call: the run of a `toolAgent`
+  (named with its new `name`, `agent` by default), of a `supervisor` (`supervisor`), of each agent of
+  a team, and of a graph whose `toolLoop` has an `agent` name. The span of a model call has
+  `gen_ai.provider.name`, from the new `ChatModel.provider`, which `AnthropicChatModel` sets to
+  `anthropic`, `LangChain4jChatModel` reads from the LangChain4j model, and `OpenAiChatModel` knows
+  from its `baseUrl` for OpenAI, Azure OpenAI, Gemini, Groq, DeepSeek, Mistral, xAI, Perplexity and
+  Ollama, or takes as `provider`. The spans of an agent and of its calls have
+  `gen_ai.conversation.id`, the thread of the run, unless it is the default thread. An
+  `AgentObserver` reads the agent of a call as `ObservedModelCall.agent` and `ObservedToolCall.agent`.
+
+### Changed
+
+- The span of the run of a `toolAgent`, a `supervisor`, a team agent, or a graph whose `toolLoop` has
+  an `agent` name is named `invoke_agent <name>` in place of `telar.run`. It keeps the attributes and
+  events of `telar.run`, so a query that looks for runs by their name has to look for both.
+
 ## [0.1.0-alpha20] - 2026-12-05
 
 ### Added

@@ -2,6 +2,7 @@ package dev.deeptelar.telar.agent
 
 import dev.deeptelar.telar.GraphConfig
 import dev.deeptelar.telar.GraphObserver
+import dev.deeptelar.telar.GraphValidationException
 import dev.deeptelar.telar.MemoryCheckpointer
 import dev.deeptelar.telar.NodeExecutionException
 import dev.deeptelar.telar.ObservedCaller
@@ -12,6 +13,8 @@ import dev.deeptelar.telar.StateGraph
 import dev.deeptelar.telar.interrupt
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -140,6 +143,125 @@ class AgentObserverTest {
             )
             assertSame(model, recorder.modelCalls.first().model)
         }
+
+    /** Writes down which agent makes each call: `node: model by agent` and `node: tool by agent`. */
+    private class AgentRecorder : AgentObserver {
+        val log = mutableListOf<String>()
+
+        override fun onModelCallStarted(call: ObservedModelCall) {
+            log += "${call.caller.label} in ${call.caller.run.parent
+                ?.name ?: "top"}: model by ${call.agent}"
+        }
+
+        override fun onToolCallStarted(call: ObservedToolCall) {
+            log += "${call.caller.label} in ${call.caller.run.parent
+                ?.name ?: "top"}: ${call.name} by ${call.agent}"
+        }
+    }
+
+    @Test
+    fun `each call says which agent makes it`() =
+        runTest {
+            val agents = AgentRecorder()
+            val model = ScriptedModel(calls(ToolCall("call-1", "order_status", noInput)), says("5 minutes."))
+
+            toolAgent(
+                model,
+                listOf(orderStatus),
+                name = "support",
+            ).invoke(AgentState("Where is my pizza?"), GraphConfig(observers = listOf(agents)))
+
+            assertEquals(
+                listOf("model@1 in top: model by support", "tools@2 in top: order_status by support", "model@3 in top: model by support"),
+                agents.log,
+            )
+        }
+
+    @Test
+    fun `the agents of a team and its supervisor make their own calls`() =
+        runTest {
+            val agents = AgentRecorder()
+            val lead = ScriptedModel(calls(ToolCall("1", "ask_orders", buildJsonObject { put("task", "Where?") })), says("Soon."))
+            val orders = ScriptedModel(calls(ToolCall("2", "order_status", noInput)), says("5 minutes."))
+            val team = supervisor(lead, listOf(TeamAgent("orders", "Knows orders.", orders, listOf(orderStatus))))
+
+            team.invoke(TeamState("Where is my pizza?"), GraphConfig(observers = listOf(agents)))
+
+            assertEquals(
+                listOf(
+                    "supervisor@1 in top: model by supervisor",
+                    "model@1 in orders: model by orders",
+                    "tools@2 in orders: order_status by orders",
+                    "model@3 in orders: model by orders",
+                    "supervisor@3 in top: model by supervisor",
+                ),
+                agents.log,
+            )
+        }
+
+    @Test
+    fun `a loop without a name and a run started inside an agent's tool are no agent's`() =
+        runTest {
+            val agents = AgentRecorder()
+            val observed = GraphConfig<AgentState>(observers = listOf(agents))
+            val inner =
+                StateGraph<AgentState> {
+                    START then
+                        toolLoop(
+                            model = ScriptedModel(says("Inside.")),
+                            messages = { it.messages },
+                            append = { state, new -> state.copy(messages = state.messages + new) },
+                        )
+                }.compile()
+            val starts =
+                Tool<Unit>("starts", "Starts a run.") {
+                    inner
+                        .invoke(AgentState("Go"), observed)
+                        .state.answer
+                        .orEmpty()
+                }
+            val model = ScriptedModel(calls(ToolCall("call-1", "starts", noInput)), says("Done."))
+
+            toolAgent(model, listOf(starts), name = "outer").invoke(AgentState("Go"), observed)
+
+            assertEquals(
+                listOf(
+                    "model@1 in top: model by outer",
+                    "tools@2 in top: starts by outer",
+                    "model@1 in top: model by null",
+                    "model@3 in top: model by outer",
+                ),
+                agents.log,
+            )
+        }
+
+    @Test
+    fun `a call of a node inside a named loop's run is no agent's`() =
+        runTest {
+            val agents = AgentRecorder()
+            val outside = ScriptedModel(says("Summary."))
+            val graph =
+                StateGraph<AgentState> {
+                    val summarize = node("summarize") { state -> state.also { outside.chatWithProgress("Summarize") } }
+                    START then
+                        toolLoop(
+                            model = ScriptedModel(says("Done.")),
+                            messages = { it.messages },
+                            append = { state, new -> state.copy(messages = state.messages + new) },
+                            then = summarize,
+                            agent = "writer",
+                        )
+                }.compile()
+
+            graph.invoke(AgentState("Go"), GraphConfig(observers = listOf(agents)))
+
+            assertEquals(listOf("model@1 in top: model by writer", "summarize@2 in top: model by null"), agents.log)
+        }
+
+    @Test
+    fun `an agent needs a name`() {
+        assertFailsWith<GraphValidationException> { toolAgent(ScriptedModel(), name = " ") }
+    }
 
     @Test
     fun `the model that answered is known when the call completes`() =

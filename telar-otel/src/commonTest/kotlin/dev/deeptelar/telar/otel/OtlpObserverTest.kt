@@ -16,11 +16,15 @@ import dev.deeptelar.telar.agent.ChatMessage
 import dev.deeptelar.telar.agent.ChatModel
 import dev.deeptelar.telar.agent.ChatRequest
 import dev.deeptelar.telar.agent.ChatResponse
+import dev.deeptelar.telar.agent.TeamAgent
+import dev.deeptelar.telar.agent.TeamState
 import dev.deeptelar.telar.agent.TokenUsage
 import dev.deeptelar.telar.agent.Tool
 import dev.deeptelar.telar.agent.ToolCall
 import dev.deeptelar.telar.agent.decisionEdge
+import dev.deeptelar.telar.agent.supervisor
 import dev.deeptelar.telar.agent.toolAgent
+import dev.deeptelar.telar.agent.toolLoop
 import dev.deeptelar.telar.interrupt
 import dev.deeptelar.telar.test.ScriptedChatModel
 import io.ktor.client.HttpClient
@@ -181,7 +185,99 @@ class OtlpObserverTest {
             assertEquals("function", tool.string("gen_ai.tool.type"))
             assertEquals(1, tool.json.text("kind")!!.toInt())
             assertNull(tool.statusCode)
-            assertEquals(setOf(spans.span("telar.run").traceId), spans.map { it.traceId }.toSet())
+            assertEquals(setOf(spans.span("invoke_agent agent").traceId), spans.map { it.traceId }.toSet())
+        }
+
+    @Test
+    fun `the run of an agent is its span invoke_agent with the model provider and conversation`() =
+        runTest {
+            val tracing = tracing()
+            val model =
+                object : ChatModel {
+                    override val name: String = "claude-opus-5-5"
+                    override val provider: String = "anthropic"
+                    private var answered = false
+
+                    override suspend fun chat(request: ChatRequest): ChatResponse =
+                        if (answered) {
+                            ChatResponse(ChatMessage.Assistant("5 minutes."))
+                        } else {
+                            answered = true
+                            ChatResponse(
+                                ChatMessage.Assistant(toolCalls = listOf(ToolCall("call-1", "order_status", JsonObject(emptyMap())))),
+                            )
+                        }
+                }
+
+            toolAgent(model, listOf(orderStatus), name = "support").invoke(
+                AgentState("Where is my pizza?"),
+                GraphConfig(threadId = "ticket-7", observers = listOf(tracing)),
+            )
+            val spans = tracing.sent()
+
+            val agent = spans.span("invoke_agent support")
+            assertNull(agent.parentSpanId)
+            assertEquals("invoke_agent", agent.string("gen_ai.operation.name"))
+            assertEquals("support", agent.string("gen_ai.agent.name"))
+            assertEquals("claude-opus-5-5", agent.string("gen_ai.request.model"))
+            assertEquals("anthropic", agent.string("gen_ai.provider.name"))
+            assertEquals("ticket-7", agent.string("gen_ai.conversation.id"))
+            assertEquals("ticket-7", agent.string("telar.thread_id"))
+            assertEquals("completed", agent.string("telar.outcome"))
+            val chats = spans.filter { it.name == "chat claude-opus-5-5" }
+            assertEquals(listOf("anthropic", "anthropic"), chats.map { it.string("gen_ai.provider.name") })
+            assertEquals(listOf("ticket-7", "ticket-7"), chats.map { it.string("gen_ai.conversation.id") })
+            assertEquals("ticket-7", spans.span("execute_tool order_status").string("gen_ai.conversation.id"))
+            assertEquals(setOf(agent.traceId), spans.map { it.traceId }.toSet())
+        }
+
+    @Test
+    fun `a supervisor and each agent of its team are agent spans`() =
+        runTest {
+            val tracing = tracing()
+            val lead =
+                ScriptedChatModel {
+                    calls(call("ask_orders", buildJsonObject { put("task", "Where is order 7?") }))
+                    says("Soon.")
+                }
+            val orders = ScriptedChatModel { says("5 minutes.") }
+            val team = supervisor(lead, listOf(TeamAgent("orders", "Knows orders.", orders)))
+
+            team.invoke(TeamState("Where is my pizza?"), GraphConfig(threadId = "ticket-7", observers = listOf(tracing)))
+            val spans = tracing.sent()
+
+            val top = spans.span("invoke_agent supervisor")
+            val worker = spans.span("invoke_agent orders")
+            assertNull(top.parentSpanId)
+            assertEquals(spans.span("telar.node orders").spanId, worker.parentSpanId)
+            assertEquals("orders", worker.string("gen_ai.agent.name"))
+            assertEquals("ticket-7", worker.string("gen_ai.conversation.id"))
+            assertEquals(worker.spanId, spans.single { it.name == "telar.node model" }.parentSpanId)
+        }
+
+    @Test
+    fun `a run without an agent stays a run and the default thread is no conversation`() =
+        runTest {
+            val tracing = tracing()
+            val model = ScriptedChatModel { says("Hm.") }
+            val graph =
+                StateGraph<AgentState> {
+                    START then
+                        toolLoop(
+                            model = model,
+                            messages = { it.messages },
+                            append = { state, new -> state.copy(messages = state.messages + new) },
+                        )
+                }.compile()
+
+            graph.invoke(AgentState("Hi"), GraphConfig(observers = listOf(tracing)))
+            val spans = tracing.sent()
+
+            val run = spans.span("telar.run")
+            assertNull(run.string("gen_ai.operation.name"))
+            assertNull(run.string("gen_ai.agent.name"))
+            assertNull(spans.span("chat").string("gen_ai.conversation.id"))
+            assertNull(spans.span("chat").string("gen_ai.provider.name"))
         }
 
     @Test
@@ -314,7 +410,7 @@ class OtlpObserverTest {
             val tool = spans.span("execute_tool broken")
             assertEquals(2, tool.statusCode)
             assertEquals("tool_error", tool.string("error.type"))
-            assertEquals("completed", spans.span("telar.run").string("telar.outcome"))
+            assertEquals("completed", spans.span("invoke_agent agent").string("telar.outcome"))
         }
 
     @Test
@@ -339,7 +435,7 @@ class OtlpObserverTest {
             val tool = spans.span("execute_tool wait")
             assertNull(tool.statusCode)
             assertEquals(listOf(null), spans.filter { it.name == "chat" }.map { it.statusCode })
-            assertEquals("cancelled", spans.span("telar.run").string("telar.outcome"))
+            assertEquals("cancelled", spans.span("invoke_agent agent").string("telar.outcome"))
         }
 
     @Test

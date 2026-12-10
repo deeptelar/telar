@@ -187,6 +187,10 @@ import kotlinx.serialization.json.Json
  * of your own must keep each tool call together with its results, and must tell the model that
  * something is missing, because a model that sees a gap does the work again. It should cut in a place
  * that stays the same for a while, because a provider only reuses a start that does not change.
+ * @param agent the name of the agent this loop is, for traces. With a name, an [AgentObserver] is
+ * told it with each call the loop makes, and the spans of `telar-otel` make the run of this graph the
+ * span `invoke_agent <agent>`, so give one when the graph is the agent, not a step of a longer
+ * workflow. `null` leaves the run as it is.
  * @throws GraphValidationException if two tools have the same name, or a node name is already used.
  */
 public fun <State> StateGraph<State>.toolLoop(
@@ -205,35 +209,43 @@ public fun <State> StateGraph<State>.toolLoop(
     stopWhen: ((State) -> Boolean)? = null,
     retry: Retry? = null,
     shorten: ((List<ChatMessage>) -> List<ChatMessage>)? = null,
+    agent: String? = null,
 ): NodeRef {
     val specs = tools.map { it.spec } + stateTools.map { it.spec }
     specs.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys.firstOrNull()?.let {
         throw GraphValidationException("Two tools are named '$it'. Tool names must be unique.")
     }
 
-    val askModel = askModelNode(modelNode, model, specs, messages, append, firstMessage, system, countTokens, stopWhen, retry, shorten)
+    val askModel =
+        askModelNode(modelNode, model, specs, messages, append, firstMessage, system, countTokens, stopWhen, retry, shorten, agent)
     val runTools =
         when {
             stateTools.isNotEmpty() ->
                 node(toolsNode) { state ->
-                    val calls = messages(state).pendingToolCalls()
-                    calls.zip(effectKeys(calls)).fold(state) { current, (call, key) ->
-                        val (after, result) = runOnState(call, key, current, tools, stateTools)
-                        append(after, listOf(result))
+                    inAgent(agent) {
+                        val calls = messages(state).pendingToolCalls()
+                        calls.zip(effectKeys(calls)).fold(state) { current, (call, key) ->
+                            val (after, result) = runOnState(call, key, current, tools, stateTools)
+                            append(after, listOf(result))
+                        }
                     }
                 }
             inOrder ->
                 node(toolsNode, work = { state ->
-                    val calls = messages(state).pendingToolCalls()
-                    calls.zip(effectKeys(calls)).map { (call, key) -> tools.executeOnce(call, key) }
+                    inAgent(agent) {
+                        val calls = messages(state).pendingToolCalls()
+                        calls.zip(effectKeys(calls)).map { (call, key) -> tools.executeOnce(call, key) }
+                    }
                 }) { state, results ->
                     append(state, results)
                 }
             else ->
                 node(toolsNode, work = { state ->
-                    val calls = messages(state).pendingToolCalls()
-                    coroutineScope {
-                        calls.zip(effectKeys(calls)).map { (call, key) -> async { tools.executeOnce(call, key) } }.awaitAll()
+                    inAgent(agent) {
+                        val calls = messages(state).pendingToolCalls()
+                        coroutineScope {
+                            calls.zip(effectKeys(calls)).map { (call, key) -> async { tools.executeOnce(call, key) } }.awaitAll()
+                        }
                     }
                 }) { state, results ->
                     append(state, results)
@@ -260,6 +272,7 @@ internal fun <State> StateGraph<State>.askModelNode(
     stopWhen: ((State) -> Boolean)?,
     retry: Retry?,
     shorten: ((List<ChatMessage>) -> List<ChatMessage>)?,
+    agent: String?,
 ): NodeRef =
     node(
         name,
@@ -278,7 +291,7 @@ internal fun <State> StateGraph<State>.askModelNode(
                     }
                 val conversation = opening + stored
                 val read = shorten?.invoke(conversation) ?: conversation
-                val response = model.chatWithProgress(ChatRequest(read, system, specs, shortened = read != conversation))
+                val response = inAgent(agent) { model.chatWithProgress(ChatRequest(read, system, specs, shortened = read != conversation)) }
                 if (response.message.truncated && response.message.toolCalls.isNotEmpty()) {
                     throw ChatModelException("The model reached its output limit in the middle of a tool call. Raise the limit.")
                 }
@@ -334,7 +347,10 @@ internal fun <State> StateGraph<State>.askModelNode(
  * `Retry(attempts = 3)`. `null` ends the run at the first failure.
  * @param shorten returns the part of the conversation the model reads, such as [keepLast]. The state
  * keeps all of it. See [toolLoop].
- * @throws GraphValidationException if two tools have the same name, or [tokenBudget] is less than 1.
+ * @param name the name of the agent, for traces: the spans of `telar-otel` show a run as
+ * `invoke_agent <name>`, with the calls of the agent inside. See [toolLoop]'s `agent`.
+ * @throws GraphValidationException if two tools have the same name, [tokenBudget] is less than 1, or
+ * [name] is blank.
  */
 public fun toolAgent(
     model: ChatModel,
@@ -344,7 +360,9 @@ public fun toolAgent(
     tokenBudget: Int? = null,
     retry: Retry? = null,
     shorten: ((List<ChatMessage>) -> List<ChatMessage>)? = null,
+    name: String = "agent",
 ): CompiledGraph<AgentState> {
+    if (name.isBlank()) throw GraphValidationException("An agent's name must not be blank.")
     if (tokenBudget != null && tokenBudget < 1) {
         throw GraphValidationException("A token budget must be at least 1, but was $tokenBudget.")
     }
@@ -361,6 +379,7 @@ public fun toolAgent(
                 stopWhen = tokenBudget?.let { budget -> { state -> state.tokens.total >= budget } },
                 retry = retry,
                 shorten = shorten,
+                agent = name,
             )
     }.compile()
 }
