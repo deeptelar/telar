@@ -222,7 +222,7 @@ class McpToolsTest {
             val server = FakeMcpServer(serverTool("search"), serverTool("create"))
             val tools = mcpTools(server.connect(this), prefix = "github_")
 
-            tools.first().execute(noInput)
+            assertEquals("Done.", tools.first().execute(noInput))
 
             assertEquals(listOf("github_search", "github_create"), tools.map { it.spec.name })
             assertEquals("search", server.calls.single().name)
@@ -234,7 +234,7 @@ class McpToolsTest {
             val server = FakeMcpServer(serverTool("repo.search/v2"))
             val tool = mcpTools(server.connect(this)).single()
 
-            tool.execute(noInput)
+            assertEquals("Done.", tool.execute(noInput))
 
             assertEquals("repo_search_v2", tool.spec.name)
             assertEquals("repo.search/v2", server.calls.single().name)
