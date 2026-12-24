@@ -11,7 +11,7 @@ sqldelight = "2.4.1"
 sqljs = "1.14.2"
 # The DOM of Kotlin/Wasm, in the version the web worker driver of SQLDelight is built with.
 kotlinx-browser = "0.6.1"
-opentelemetry = "1.69.0"
+opentelemetry = "1.69.1"
 # The tests of telar-checkpoint-postgres start a real PostgreSQL from these binaries, without Docker.
 postgresql-jdbc = "42.7.15"
 embedded-postgres = "2.2.3"
